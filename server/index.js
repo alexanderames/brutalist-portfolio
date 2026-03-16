@@ -25,7 +25,7 @@ app.use(
       res.setHeader('Access-Control-Allow-Origin', origins[0]);
     }
     res.setHeader('Access-Control-Allow-Credentials', 'true');
-    res.setHeader('Access-Control-Allow-Methods', 'GET, OPTIONS');
+    res.setHeader('Access-Control-Allow-Methods', 'GET, POST, OPTIONS');
     res.setHeader('Access-Control-Allow-Headers', 'Content-Type');
     res.setHeader('Access-Control-Expose-Headers', 'Content-Type');
     if (req.method === 'OPTIONS') return res.sendStatus(204);

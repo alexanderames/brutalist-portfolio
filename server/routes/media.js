@@ -1,10 +1,13 @@
 import { Router } from 'express';
 import path from 'path';
 import { createReadStream, existsSync } from 'fs';
+import { readFile, writeFile, mkdir, rename } from 'fs/promises';
 import { Readable } from 'stream';
 import { pipeline } from 'stream/promises';
 import { fileURLToPath } from 'url';
 import { dirname } from 'path';
+import { randomUUID } from 'crypto';
+import multer from 'multer';
 import { signMediaToken, verifyMediaToken } from '../lib/jwt.js';
 import { requireAppOrigin, requireSession } from '../middleware/auth.js';
 import { watermarkImage } from '../lib/watermark.js';
@@ -13,14 +16,106 @@ const __dirname = dirname(fileURLToPath(import.meta.url));
 
 const mediaRoot = process.env.MEDIA_ROOT || path.join(process.cwd(), 'public');
 const allowedOrigin = process.env.ALLOWED_ORIGIN || 'http://localhost:5173';
+const UPLOADS_DIR = path.join(mediaRoot, 'uploads');
+const METADATA_PATH = path.join(UPLOADS_DIR, 'metadata.json');
+
+const SECTIONS = ['stilllife', 'videos', 'music'];
 
 const router = Router();
+
+const uploadsTempDir = path.join(UPLOADS_DIR, '_tmp');
+const storage = multer.diskStorage({
+  destination: (req, file, cb) => {
+    mkdir(uploadsTempDir, { recursive: true }).then(() => cb(null, uploadsTempDir)).catch(cb);
+  },
+  filename: (req, file, cb) => {
+    const ext = path.extname(file.originalname) || (file.mimetype === 'image/jpeg' ? '.jpg' : file.mimetype === 'video/mp4' ? '.mp4' : '.bin');
+    cb(null, `${randomUUID()}${ext}`);
+  },
+});
+const uploadMw = multer({ storage, limits: { fileSize: 500 * 1024 * 1024 } });
+
+async function ensureUploadsDir() {
+  await mkdir(UPLOADS_DIR, { recursive: true });
+  for (const s of SECTIONS) await mkdir(path.join(UPLOADS_DIR, s), { recursive: true });
+}
+
+async function loadMetadata() {
+  try {
+    const raw = await readFile(METADATA_PATH, 'utf8');
+    const data = JSON.parse(raw);
+    return {
+      stilllife: Array.isArray(data.stilllife) ? data.stilllife : [],
+      videos: Array.isArray(data.videos) ? data.videos : [],
+      music: Array.isArray(data.music) ? data.music : [],
+    };
+  } catch {
+    return { stilllife: [], videos: [], music: [] };
+  }
+}
+
+async function saveMetadata(meta) {
+  await ensureUploadsDir();
+  await writeFile(METADATA_PATH, JSON.stringify(meta, null, 2), 'utf8');
+}
 
 function safePath(id) {
   if (!id || typeof id !== 'string') return null;
   const normalized = path.normalize(id).replace(/^(\.\.(\/|\\|$))+/, '');
   return normalized.includes('..') ? null : normalized;
 }
+
+router.get('/list', requireAppOrigin, requireSession, async (req, res) => {
+  const section = req.query.section;
+  if (!SECTIONS.includes(section)) {
+    return res.status(400).json({ error: 'Invalid section. Use stilllife, videos, or music.' });
+  }
+  try {
+    const meta = await loadMetadata();
+    res.json(meta[section] || []);
+  } catch (err) {
+    console.error('List error:', err);
+    res.status(500).json({ error: 'Failed to list media' });
+  }
+});
+
+router.post('/upload', requireAppOrigin, requireSession, uploadMw.single('file'), async (req, res) => {
+  if (!req.file) return res.status(400).json({ error: 'No file uploaded' });
+  const section = (req.body?.section || '').trim();
+  const title = (req.body?.title || req.file.originalname || 'Untitled').trim() || 'Untitled';
+  const artist = (req.body?.artist || '').trim() || undefined;
+  const site = (req.body?.site || '').trim() || undefined;
+
+  if (!SECTIONS.includes(section)) {
+    return res.status(400).json({ error: 'Invalid section. Use stilllife, videos, or music.' });
+  }
+
+  const sectionDir = path.join(UPLOADS_DIR, section);
+  const finalPath = path.join(sectionDir, req.file.filename);
+  const tempPath = req.file.path;
+
+  try {
+    await mkdir(sectionDir, { recursive: true });
+    await rename(tempPath, finalPath);
+  } catch (err) {
+    console.error('Upload move error:', err);
+    return res.status(500).json({ error: 'Failed to save file' });
+  }
+
+  const relativePath = path.join('uploads', section, req.file.filename).split(path.sep).join('/');
+  const item = { id: relativePath, title, artist, site };
+
+  try {
+    const meta = await loadMetadata();
+    meta[section] = meta[section] || [];
+    meta[section].unshift(item);
+    await saveMetadata(meta);
+    res.json(item);
+  } catch (err) {
+    console.error('Upload metadata error:', err);
+    res.status(500).json({ error: 'Failed to save metadata' });
+  }
+});
 
 router.get('/url', requireAppOrigin, requireSession, (req, res) => {
   const type = req.query.type; // image | video | audio

@@ -29,12 +29,12 @@ export function useSecureMediaUrl(
     }
 
     setError(null);
-    const id = idOrUrl.startsWith('/') ? idOrUrl.slice(1) : undefined;
     const isExternal = idOrUrl.startsWith('http://') || idOrUrl.startsWith('https://');
+    const id = idOrUrl.startsWith('/') ? idOrUrl.slice(1) : (isExternal ? undefined : idOrUrl);
 
     getSecureMediaUrl({
       type,
-      ...(id && !isExternal ? { id } : {}),
+      ...(id ? { id } : {}),
       ...(isExternal ? { url: idOrUrl } : {}),
       watermark: options?.watermark,
     })

@@ -1,81 +1,111 @@
-import React, { useState, useRef, useEffect } from 'react';
-import { STILL_LIFE_IMAGES, MOVING_IMAGES_VIDEOS, MUSIC_TRACKS, ABOUT_INFO } from '../data.js';
-import FileUploadButton from './FileUploadButton.js';
-import { ProtectedImage, ProtectedVideo, ProtectedAudio } from './ProtectedMedia.js';
+import React, { useState, useRef, useEffect, useCallback } from 'react';
+import { ABOUT_INFO } from '../data.js';
+import { listMedia, uploadMedia, type MediaItem } from '../api/media.js';
 import { SecureImage, SecureVideo, SecureAudio } from './SecureMedia.js';
+import UploadModal from './UploadModal.js';
+import PixelButton from './PixelButton.js';
 
 export const StillLifeView: React.FC = () => {
-  const [images, setImages] = useState(STILL_LIFE_IMAGES);
+  const [images, setImages] = useState<MediaItem[]>([]);
+  const [uploadOpen, setUploadOpen] = useState(false);
+  const [loadError, setLoadError] = useState<string | null>(null);
 
-  const handleImageUpload = (file: File) => {
-    // Create a local preview URL
-    const imageUrl = URL.createObjectURL(file);
-    // In production, upload to Backblaze B2 and get the URL
-    setImages([imageUrl, ...images]);
-    console.log('Image uploaded:', file.name);
+  const fetchImages = useCallback(async () => {
+    try {
+      setLoadError(null);
+      const list = await listMedia('stilllife');
+      setImages(list);
+    } catch (e) {
+      setLoadError(e instanceof Error ? e.message : 'Failed to load images');
+    }
+  }, []);
+
+  useEffect(() => {
+    fetchImages();
+  }, [fetchImages]);
+
+  const handleUpload = async (file: File, meta: { title: string; artist?: string; site?: string }) => {
+    await uploadMedia('stilllife', file, meta);
+    await fetchImages();
   };
 
   return (
     <div>
       <div className="mb-8 flex flex-col sm:flex-row justify-between items-center gap-4">
         <h2 className="font-pixel text-4xl uppercase">Still Life</h2>
-        <FileUploadButton
-          accept="image/*"
-          onFileSelect={handleImageUpload}
-          label="Upload Photo"
-          maxSize={500 * 1024 * 1024}
-        />
+        <PixelButton onClick={() => setUploadOpen(true)}>Upload Photo</PixelButton>
       </div>
+      {loadError && (
+        <p className="font-pixel text-sm text-red-600 border-2 border-red-500 p-2 mb-4">{loadError}</p>
+      )}
       <div className="columns-1 sm:columns-2 md:columns-3 gap-4">
-        {images.map((src: string, index: number) => (
-          <SecureImage
-            key={index}
-            src={src}
-            alt={`Still Life ${index + 1}`}
-            className="mb-4 w-full h-auto block border-4 border-brand-fg shadow-hard cursor-pointer hover:opacity-90 transition-opacity"
-            watermark
-          />
+        {images.map((item) => (
+          <div key={item.id} className="mb-4 break-inside-avoid">
+            <SecureImage
+              src={item.id}
+              alt={item.title}
+              className="w-full h-auto block border-4 border-brand-fg shadow-hard cursor-pointer hover:opacity-90 transition-opacity"
+              watermark
+            />
+            <p className="font-pixel text-sm mt-2 uppercase">{item.title}</p>
+            {item.artist && <p className="font-sans text-sm text-gray-600">{item.artist}</p>}
+            {item.site && (
+              <a href={item.site.startsWith('http') ? item.site : `https://instagram.com/${item.site.replace(/^@/, '')}`} target="_blank" rel="noopener noreferrer" className="font-sans text-sm text-brand-fg underline">{item.site}</a>
+            )}
+          </div>
         ))}
       </div>
+      <UploadModal
+        isOpen={uploadOpen}
+        onClose={() => setUploadOpen(false)}
+        section="stilllife"
+        accept="image/*"
+        sectionLabel="Photo"
+        onUpload={handleUpload}
+      />
     </div>
   );
 };
 
 export const MovingImagesView: React.FC = () => {
-  const [videos, setVideos] = useState(MOVING_IMAGES_VIDEOS);
+  const [videos, setVideos] = useState<MediaItem[]>([]);
+  const [uploadOpen, setUploadOpen] = useState(false);
+  const [loadError, setLoadError] = useState<string | null>(null);
 
-  const handleVideoUpload = (file: File) => {
-    // Create a local preview URL
-    const videoUrl = URL.createObjectURL(file);
-    // In production, upload to Backblaze B2 and get the URL
-    const newVideo = {
-      id: Math.max(0, ...videos.map((v: { id: number }) => v.id)) + 1,
-      title: file.name.replace(/\.[^/.]+$/, ''),
-      thumbnail: videoUrl,
-      videoUrl: videoUrl,
-    };
-    setVideos([newVideo, ...videos]);
-    console.log('Video uploaded:', file.name);
+  const fetchVideos = useCallback(async () => {
+    try {
+      setLoadError(null);
+      const list = await listMedia('videos');
+      setVideos(list);
+    } catch (e) {
+      setLoadError(e instanceof Error ? e.message : 'Failed to load videos');
+    }
+  }, []);
+
+  useEffect(() => {
+    fetchVideos();
+  }, [fetchVideos]);
+
+  const handleUpload = async (file: File, meta: { title: string; artist?: string; site?: string }) => {
+    await uploadMedia('videos', file, meta);
+    await fetchVideos();
   };
 
   return (
     <div>
       <div className="mb-8 flex flex-col sm:flex-row justify-between items-center gap-4">
         <h2 className="font-pixel text-4xl uppercase">Moving Images</h2>
-        <FileUploadButton
-          accept="video/*"
-          onFileSelect={handleVideoUpload}
-          label="Upload Video"
-          maxSize={500 * 1024 * 1024}
-        />
+        <PixelButton onClick={() => setUploadOpen(true)}>Upload Video</PixelButton>
       </div>
+      {loadError && (
+        <p className="font-pixel text-sm text-red-600 border-2 border-red-500 p-2 mb-4">{loadError}</p>
+      )}
       <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-3 gap-6">
-        {videos.map((video: { id: number; title: string; thumbnail: string; videoUrl: string }) => (
+        {videos.map((video) => (
           <div key={video.id} className="border-4 border-brand-fg shadow-hard bg-white">
             <div className="aspect-video bg-black relative">
               <SecureVideo
-                src={video.videoUrl}
-                poster={video.thumbnail}
+                src={video.id}
                 controls
                 className="w-full h-full object-contain"
               >
@@ -84,20 +114,48 @@ export const MovingImagesView: React.FC = () => {
             </div>
             <div className="p-4">
               <h3 className="font-pixel text-xl uppercase">{video.title}</h3>
+              {video.artist && <p className="font-sans text-sm text-gray-600">{video.artist}</p>}
+              {video.site && (
+                <a href={video.site.startsWith('http') ? video.site : `https://instagram.com/${video.site.replace(/^@/, '')}`} target="_blank" rel="noopener noreferrer" className="font-sans text-sm text-brand-fg underline">{video.site}</a>
+              )}
             </div>
           </div>
         ))}
       </div>
+      <UploadModal
+        isOpen={uploadOpen}
+        onClose={() => setUploadOpen(false)}
+        section="videos"
+        accept="video/*"
+        sectionLabel="Video"
+        onUpload={handleUpload}
+      />
     </div>
   );
 };
 
 
 export const MusicView: React.FC = () => {
-  const [tracks, setTracks] = useState(MUSIC_TRACKS);
-  const [expandedId, setExpandedId] = useState<number | null>(null);
+  const [tracks, setTracks] = useState<MediaItem[]>([]);
+  const [uploadOpen, setUploadOpen] = useState(false);
+  const [loadError, setLoadError] = useState<string | null>(null);
+  const [expandedId, setExpandedId] = useState<string | null>(null);
   const [isPlaying, setIsPlaying] = useState(false);
   const audioRef = useRef<HTMLAudioElement>(null);
+
+  const fetchTracks = useCallback(async () => {
+    try {
+      setLoadError(null);
+      const list = await listMedia('music');
+      setTracks(list);
+    } catch (e) {
+      setLoadError(e instanceof Error ? e.message : 'Failed to load music');
+    }
+  }, []);
+
+  useEffect(() => {
+    fetchTracks();
+  }, [fetchTracks]);
 
   useEffect(() => {
     if (expandedId !== null) {
@@ -106,20 +164,12 @@ export const MusicView: React.FC = () => {
     }
   }, [expandedId]);
 
-  const handleAudioUpload = (file: File) => {
-    const audioUrl = URL.createObjectURL(file);
-    const newTrack = {
-      id: Math.max(0, ...tracks.map((t: { id: number }) => t.id)) + 1,
-      title: file.name.replace(/\.[^/.]+$/, ''),
-      artist: 'You',
-      duration: '0:00',
-      audioUrl: audioUrl,
-    };
-    setTracks([newTrack, ...tracks]);
-    console.log('Audio uploaded:', file.name);
+  const handleUpload = async (file: File, meta: { title: string; artist?: string; site?: string }) => {
+    await uploadMedia('music', file, meta);
+    await fetchTracks();
   };
 
-  const handleBigButtonClick = (trackId: number) => {
+  const handleBigButtonClick = (trackId: string) => {
     if (expandedId === trackId) {
       if (isPlaying) {
         audioRef.current?.pause();
@@ -135,15 +185,13 @@ export const MusicView: React.FC = () => {
     <div>
       <div className="mb-8 flex flex-col sm:flex-row justify-between items-center gap-4">
         <h2 className="font-pixel text-4xl uppercase">Music</h2>
-        <FileUploadButton
-          accept="audio/*"
-          onFileSelect={handleAudioUpload}
-          label="Upload Audio"
-          maxSize={500 * 1024 * 1024}
-        />
+        <PixelButton onClick={() => setUploadOpen(true)}>Upload Audio</PixelButton>
       </div>
+      {loadError && (
+        <p className="font-pixel text-sm text-red-600 border-2 border-red-500 p-2 mb-4">{loadError}</p>
+      )}
       <div className="space-y-4">
-        {tracks.map((track: { id: number; title: string; artist: string; duration: string; audioUrl: string }) => (
+        {tracks.map((track) => (
           <div
             key={track.id}
             className="border-4 border-brand-fg shadow-hard bg-white p-4 sm:p-6 hover:bg-brand-accent-light transition-colors"
@@ -158,16 +206,18 @@ export const MusicView: React.FC = () => {
               </button>
               <div className="flex-1">
                 <h3 className="font-pixel text-xl uppercase">{track.title}</h3>
-                <p className="font-sans text-sm text-gray-600">{track.artist}</p>
+                <p className="font-sans text-sm text-gray-600">{track.artist || '—'}</p>
+                {track.site && (
+                  <a href={track.site.startsWith('http') ? track.site : `https://instagram.com/${track.site.replace(/^@/, '')}`} target="_blank" rel="noopener noreferrer" className="font-sans text-sm text-brand-fg underline">{track.site}</a>
+                )}
               </div>
-              <div className="font-pixel text-lg">{track.duration}</div>
             </div>
             {expandedId === track.id && (
               <div className="mt-4">
                 <SecureAudio
                   ref={audioRef}
                   controls
-                  src={track.audioUrl}
+                  src={track.id}
                   className="w-full"
                   onPlay={() => setIsPlaying(true)}
                   onPause={() => setIsPlaying(false)}
@@ -179,6 +229,14 @@ export const MusicView: React.FC = () => {
           </div>
         ))}
       </div>
+      <UploadModal
+        isOpen={uploadOpen}
+        onClose={() => setUploadOpen(false)}
+        section="music"
+        accept="audio/*"
+        sectionLabel="Audio"
+        onUpload={handleUpload}
+      />
     </div>
   );
 };
