@@ -2,7 +2,7 @@
 
 Media share app with brutalist design: still life, moving images, music, and about views. Anyone can use and upload to it. Upload media via the terminal prompt on the home page.
 
-**Large file support:** The UI accepts images, video, and audio up to **500MB** per file (configurable). Uploads are previewed in-session; to persist them, plug in a storage backend (e.g. [Backblaze B2](https://www.backblaze.com/b2/)) as in the deployment guide.
+**Large file support:** The UI accepts images, video, and audio up to **500MB** per file (configurable). Uploads persist to local disk by default, or to **Google Cloud Storage** if you set `GCS_BUCKET` (see [DEPLOYMENT_GUIDE.md](DEPLOYMENT_GUIDE.md)). **Production stack:** Frontend on [Cloudflare Pages](https://pages.cloudflare.com), media API on [Cloud Run](https://cloud.run), storage in your GCS bucket — see *§2.5 Full stack* in the deployment guide.
 
 ## Scripts
 

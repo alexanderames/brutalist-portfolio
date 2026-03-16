@@ -11,6 +11,7 @@ import multer from 'multer';
 import { signMediaToken, verifyMediaToken } from '../lib/jwt.js';
 import { requireAppOrigin, requireSession } from '../middleware/auth.js';
 import { watermarkImage } from '../lib/watermark.js';
+import * as gcs from '../lib/gcs.js';
 
 const __dirname = dirname(fileURLToPath(import.meta.url));
 
@@ -40,7 +41,23 @@ async function ensureUploadsDir() {
   for (const s of SECTIONS) await mkdir(path.join(UPLOADS_DIR, s), { recursive: true });
 }
 
+const emptyMeta = () => ({ stilllife: [], videos: [], music: [] });
+
 async function loadMetadata() {
+  if (gcs.isGcsConfigured()) {
+    try {
+      const data = await gcs.getMetadata();
+      if (!data) return emptyMeta();
+      return {
+        stilllife: Array.isArray(data.stilllife) ? data.stilllife : [],
+        videos: Array.isArray(data.videos) ? data.videos : [],
+        music: Array.isArray(data.music) ? data.music : [],
+      };
+    } catch (err) {
+      console.error('GCS loadMetadata:', err);
+      return emptyMeta();
+    }
+  }
   try {
     const raw = await readFile(METADATA_PATH, 'utf8');
     const data = JSON.parse(raw);
@@ -50,11 +67,15 @@ async function loadMetadata() {
       music: Array.isArray(data.music) ? data.music : [],
     };
   } catch {
-    return { stilllife: [], videos: [], music: [] };
+    return emptyMeta();
   }
 }
 
 async function saveMetadata(meta) {
+  if (gcs.isGcsConfigured()) {
+    await gcs.setMetadata(meta);
+    return;
+  }
   await ensureUploadsDir();
   await writeFile(METADATA_PATH, JSON.stringify(meta, null, 2), 'utf8');
 }
@@ -90,10 +111,36 @@ router.post('/upload', requireAppOrigin, requireSession, uploadMw.single('file')
     return res.status(400).json({ error: 'Invalid section. Use stilllife, videos, or music.' });
   }
 
+  const relativePath = path.join('uploads', section, req.file.filename).split(path.sep).join('/');
+  const item = { id: relativePath, title, artist, site };
+
+  if (gcs.isGcsConfigured()) {
+    try {
+      const { createReadStream } = await import('fs');
+      const stream = createReadStream(req.file.path);
+      const ext = path.extname(req.file.filename).toLowerCase();
+      const mime = {
+        '.jpg': 'image/jpeg', '.jpeg': 'image/jpeg', '.png': 'image/png', '.gif': 'image/gif', '.webp': 'image/webp',
+        '.mp4': 'video/mp4', '.webm': 'video/webm', '.ogg': 'video/ogg',
+        '.mp3': 'audio/mpeg', '.wav': 'audio/wav', '.ogg': 'audio/ogg',
+      }[ext] || 'application/octet-stream';
+      await gcs.uploadFile(relativePath, stream, mime);
+      const meta = await loadMetadata();
+      meta[section] = meta[section] || [];
+      meta[section].unshift(item);
+      await saveMetadata(meta);
+      const { unlink } = await import('fs/promises');
+      await unlink(req.file.path).catch(() => {});
+      return res.json(item);
+    } catch (err) {
+      console.error('GCS upload error:', err);
+      return res.status(500).json({ error: 'Failed to upload to storage' });
+    }
+  }
+
   const sectionDir = path.join(UPLOADS_DIR, section);
   const finalPath = path.join(sectionDir, req.file.filename);
   const tempPath = req.file.path;
-
   try {
     await mkdir(sectionDir, { recursive: true });
     await rename(tempPath, finalPath);
@@ -101,10 +148,6 @@ router.post('/upload', requireAppOrigin, requireSession, uploadMw.single('file')
     console.error('Upload move error:', err);
     return res.status(500).json({ error: 'Failed to save file' });
   }
-
-  const relativePath = path.join('uploads', section, req.file.filename).split(path.sep).join('/');
-  const item = { id: relativePath, title, artist, site };
-
   try {
     const meta = await loadMetadata();
     meta[section] = meta[section] || [];
@@ -170,6 +213,28 @@ router.get('/stream', requireAppOrigin, async (req, res) => {
 
   if (extUrl) {
     return proxyExternal(req, res, extUrl);
+  }
+
+  if (gcs.isGcsConfigured()) {
+    const stream = await gcs.downloadStream(id);
+    if (!stream) return res.status(404).json({ error: 'Not found' });
+    if (type === 'image' && watermark) {
+      const buf = await gcs.downloadBuffer(id);
+      if (!buf) return res.status(404).json({ error: 'Not found' });
+      const out = await watermarkImage(buf);
+      res.setHeader('Content-Type', 'image/jpeg');
+      res.setHeader('Cache-Control', 'private, no-store');
+      return res.send(out);
+    }
+    const ext = path.extname(id).toLowerCase();
+    const mime = {
+      '.jpg': 'image/jpeg', '.jpeg': 'image/jpeg', '.png': 'image/png', '.gif': 'image/gif', '.webp': 'image/webp',
+      '.mp4': 'video/mp4', '.webm': 'video/webm', '.ogg': 'video/ogg',
+      '.mp3': 'audio/mpeg', '.wav': 'audio/wav', '.ogg': 'audio/ogg', '.webm': 'audio/webm',
+    }[ext] || 'application/octet-stream';
+    res.setHeader('Content-Type', mime);
+    res.setHeader('Cache-Control', 'private, no-store');
+    return pipeline(stream, res);
   }
 
   const localPath = path.join(mediaRoot, id);

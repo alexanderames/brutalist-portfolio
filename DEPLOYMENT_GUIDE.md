@@ -52,6 +52,70 @@ Netlify also auto-deploys on push when connected to Git.
 
 ---
 
+## 2.5 Full stack: Cloudflare Pages + Cloud Run + Google Cloud Storage
+
+This setup gives you **free frontend** (Pages), **free-tier API** (Cloud Run), and **your existing GCS** (2TB) for media.
+
+### A. Google Cloud (bucket + API)
+
+1. **Create or pick a GCS bucket**
+   - [Cloud Console → Storage](https://console.cloud.google.com/storage)
+   - Create a bucket (e.g. `your-project-media`) or use an existing one. Note the **bucket name**.
+
+2. **Enable required APIs**
+   - [APIs & Services → Enable APIs](https://console.cloud.google.com/apis/library)
+   - Enable **Cloud Run API** and **Container Registry** (or **Artifact Registry**).
+
+3. **Deploy the media API to Cloud Run**
+   - Install [Google Cloud SDK](https://cloud.google.com/sdk/docs/install) and run `gcloud auth login` and `gcloud config set project YOUR_PROJECT_ID`.
+   - From your repo root:
+     ```bash
+     gcloud run deploy port-brutal-api \
+       --source . \
+       --region us-central1 \
+       --allow-unauthenticated \
+       --set-env-vars "GCS_BUCKET=YOUR_BUCKET_NAME" \
+       --set-env-vars "ALLOWED_ORIGIN=https://YOUR_PAGES_URL.pages.dev" \
+       --set-env-vars "SESSION_SECRET=REPLACE_WITH_A_LONG_RANDOM_STRING"
+     ```
+   - Replace:
+     - `YOUR_BUCKET_NAME` with your GCS bucket name.
+     - `YOUR_PAGES_URL` with your Cloudflare Pages subdomain (e.g. `brutalist-portfolio` if the site is `brutalist-portfolio.pages.dev`).
+     - `SESSION_SECRET` with a long random string (e.g. `openssl rand -hex 32`).
+   - After deploy, Cloud Run will print the **service URL** (e.g. `https://port-brutal-api-xxxxx-uc.a.run.app`). Copy it.
+
+4. **Grant the API access to the bucket**
+   - Cloud Run uses a default service account. In [IAM & Admin → IAM](https://console.cloud.google.com/iam-admin/iam), find the **Cloud Run service account** (e.g. `PROJECT_NUMBER-compute@developer.gserviceaccount.com`) or the one used by your Cloud Run service.
+   - Give it **Storage Object Admin** (or at least create/read) on your bucket, or add the role **Cloud Storage → Storage Object Admin** to that service account.
+
+### B. Cloudflare Pages (frontend)
+
+1. **Deploy the frontend** (if not already):
+   - Workers & Pages → Create → Pages → Connect to Git → your repo.
+   - Build command: `npm run build`
+   - Build output directory: `dist`
+
+2. **Point the frontend at your API**
+   - In the same project: **Settings** → **Environment variables** (or **Build configuration**).
+   - Add a **variable**:
+     - **Name:** `VITE_MEDIA_API_URL`
+     - **Value:** your Cloud Run URL from step A.3 (e.g. `https://port-brutal-api-xxxxx-uc.a.run.app`)
+   - Save and **redeploy** (e.g. trigger a new deployment or push a commit). The build must run with this variable so the built app knows where the API lives.
+
+### C. Check it
+
+- Open your Pages URL. Upload a photo/video/audio (with title/artist if you like). It should persist and show from GCS via the Cloud Run API.
+
+### Summary
+
+| Part        | Where              | Cost                          |
+|------------|--------------------|--------------------------------|
+| Frontend   | Cloudflare Pages   | Free                          |
+| Media API  | Cloud Run          | Free tier (~2M req/mo)        |
+| Storage    | Your GCS (2TB)     | What you already pay for     |
+
+---
+
 ## 3. Add Upload Button Component
 
 A reusable `FileUploadButton` component has been created at `components/FileUploadButton.tsx`.
@@ -92,9 +156,23 @@ See `FILE_UPLOAD_EXAMPLE.md` for comprehensive usage examples including:
 - Custom styling
 
 ### Backend Integration:
-To actually upload files, you'll need a backend service. **Privacy-focused options** (no AI training on your content):
+To actually upload files, you'll need a backend service. The app supports **local disk** (default) or **Google Cloud Storage**.
 
-- **Backblaze B2** (Recommended): 
+#### Google Cloud Storage (use your existing bucket)
+If you have a GCS bucket and want uploads to go there:
+
+1. Create a bucket in [Google Cloud Console](https://console.cloud.google.com/storage) (or use an existing one).
+2. Create a **service account** with **Storage Object Admin** (or at least create/read) on that bucket. Download its JSON key.
+3. Set environment variables for your **media API server**:
+   - **`GCS_BUCKET`** – your bucket name (e.g. `my-media-bucket`).
+   - **`GOOGLE_APPLICATION_CREDENTIALS`** – path to the service account JSON key file (e.g. `/app/gcs-key.json` or `./gcs-key.json`).
+4. Restart the server. Uploads and metadata are stored in the bucket under `uploads/`; media is streamed through your API.
+
+If `GCS_BUCKET` is not set, the app uses local disk (`public/uploads/`) as before.
+
+#### Other options (no built-in integration yet)
+
+- **Backblaze B2** (privacy-focused): 
   - Free tier: 10GB storage, 1GB download/day
   - S3-compatible API
   - Privacy-focused, does not use content for AI training
