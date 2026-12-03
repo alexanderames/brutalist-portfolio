@@ -15,12 +15,18 @@ function normalizeOrigin(ref) {
   }
 }
 
-export function requireAppOrigin(req, res, next) {
+/** True when Origin (or Referer URL origin) is on the allowlist — exact match only (no Referer prefix tricks). */
+export function isAllowedAppOrigin(req, allowed = allowedOrigin) {
   const referer = req.get('Referer') || req.get('Referrer');
-  const origin = req.get('Origin') || normalizeOrigin(referer);
-  const allowed = allowedOrigin.split(',').map((o) => o.trim());
-  const ok = allowed.some((o) => origin === o || (referer && referer.startsWith(o)));
-  if (!ok) {
+  const originHeader = req.get('Origin');
+  const requestOrigin = originHeader || normalizeOrigin(referer);
+  if (!requestOrigin) return false;
+  const allowedOrigins = allowed.split(',').map((o) => o.trim()).filter(Boolean);
+  return allowedOrigins.includes(requestOrigin);
+}
+
+export function requireAppOrigin(req, res, next) {
+  if (!isAllowedAppOrigin(req)) {
     return res.status(403).json({ error: 'Forbidden: invalid or missing origin/referer' });
   }
   next();
