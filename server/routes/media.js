@@ -9,7 +9,7 @@ import { dirname } from 'path';
 import { randomUUID } from 'crypto';
 import multer from 'multer';
 import { signMediaToken, verifyMediaToken } from '../lib/jwt.js';
-import { requireAppOrigin, requireSession } from '../middleware/auth.js';
+import { isAllowedAppOrigin, requireAppOrigin, requireSession } from '../middleware/auth.js';
 import { watermarkImage } from '../lib/watermark.js';
 import * as gcs from '../lib/gcs.js';
 
@@ -45,18 +45,13 @@ const emptyMeta = () => ({ stilllife: [], videos: [], music: [] });
 
 async function loadMetadata() {
   if (gcs.isGcsConfigured()) {
-    try {
-      const data = await gcs.getMetadata();
-      if (!data) return emptyMeta();
-      return {
-        stilllife: Array.isArray(data.stilllife) ? data.stilllife : [],
-        videos: Array.isArray(data.videos) ? data.videos : [],
-        music: Array.isArray(data.music) ? data.music : [],
-      };
-    } catch (err) {
-      console.error('GCS loadMetadata:', err);
-      return emptyMeta();
-    }
+    const data = await gcs.getMetadata();
+    if (!data) return emptyMeta();
+    return {
+      stilllife: Array.isArray(data.stilllife) ? data.stilllife : [],
+      videos: Array.isArray(data.videos) ? data.videos : [],
+      music: Array.isArray(data.music) ? data.music : [],
+    };
   }
   try {
     const raw = await readFile(METADATA_PATH, 'utf8');
@@ -66,8 +61,9 @@ async function loadMetadata() {
       videos: Array.isArray(data.videos) ? data.videos : [],
       music: Array.isArray(data.music) ? data.music : [],
     };
-  } catch {
-    return emptyMeta();
+  } catch (err) {
+    if (/** @type {NodeJS.ErrnoException} */ (err).code === 'ENOENT') return emptyMeta();
+    throw err;
   }
 }
 
@@ -204,10 +200,9 @@ router.get('/stream', requireAppOrigin, async (req, res) => {
     return res.status(401).json({ error: 'Invalid or expired token' });
   }
 
-  const referer = req.get('Referer') || req.get('Referrer');
-  const allowed = allowedOrigin.split(',').map((o) => o.trim());
-  const ok = allowed.some((o) => referer && referer.startsWith(o));
-  if (!ok) return res.status(403).json({ error: 'Forbidden: referer required' });
+  if (!isAllowedAppOrigin(req, allowedOrigin)) {
+    return res.status(403).json({ error: 'Forbidden: referer required' });
+  }
 
   const { type, id, extUrl, watermark } = payload;
 
